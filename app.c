@@ -127,6 +127,20 @@ static int cpu2_begin(void) { return plat_cpu2_on() && plat_cpu2_run(tfm_paralle
 static int cpu2_end(void) { return plat_cpu2_wait(); }
 
 /* -------------------------------------------------------------------- avvio --- */
+static void load_saved(void)                   /* preset utente (U01..U16) e impostazioni dalla flash */
+{
+    static uint8_t buf[TFM_USER_BLOB_MAX];
+    uint32_t s;
+    for (s = 0; s < TFM_USER_SLOTS; s++) {
+        int n = plat_store_load(OBJ_USER0 + s, buf, sizeof buf);
+        if (n <= 0 || tfm_ui_user_load(U, s, buf, (unsigned)n) != 0) tfm_ui_user_clear(U, s);
+    }
+    {
+        tfm_settings st;
+        if (plat_store_load(OBJ_SETTINGS, &st, sizeof st) == (int)sizeof st) tfm_ui_settings_load(U, &st);
+    }
+}
+
 void app_init(void)
 {
     mem_ok = tfm_engine_size() <= sizeof eng_mem && tfm_ui_size() <= sizeof ui_mem;
@@ -136,18 +150,7 @@ void app_init(void)
     U = tfm_ui_init(ui_mem);
     if (plat_cpu2_set(1) == 0)                 /* secondo core: meta' delle voci (se non parte, tutto su uno) */
         tfm_set_parallel(E, cpu2_begin, cpu2_end);
-    {   /* i preset utente salvati (U01..U16) */
-        static uint8_t buf[TFM_USER_BLOB_MAX];
-        uint32_t s;
-        for (s = 0; s < TFM_USER_SLOTS; s++) {
-            int n = plat_store_load(OBJ_USER0 + s, buf, sizeof buf);
-            if (n > 0) tfm_ui_user_load(U, s, buf, (unsigned)n);
-        }
-    }
-    {   /* impostazioni MIDI e clock */
-        tfm_settings s;
-        if (plat_store_load(OBJ_SETTINGS, &s, sizeof s) == (int)sizeof s) tfm_ui_settings_load(U, &s);
-    }
+    load_saved();
     tfm_load_patch(E, tfm_ui_patch(U));        /* il preset di partenza scelto dall'interfaccia */
     tfm_load_seq(E, tfm_ui_seq(U));
 }
@@ -214,6 +217,38 @@ static uint32_t prev_keys, prev_btn;
 
 static uint8_t blob[TFM_USER_BLOB_MAX];        /* un preset utente come sta in flash */
 static uint32_t set_due;                       /* quando salvare le impostazioni (0 = niente da salvare) */
+static uint32_t save_pend;                     /* preset utente da scrivere, un bit per slot */
+static uint8_t bu_hold;                        /* un backup sta uscendo: niente scritture in flash */
+
+static void save_now(void)
+{
+    uint32_t s;
+    for (s = 0; s < TFM_USER_SLOTS; s++) {
+        if (!(save_pend >> s & 1u)) continue;
+        save_pend &= ~(1u << s);
+        {
+            uint32_t n = tfm_ui_user_blob(U, s, blob, sizeof blob);
+            if (!n || plat_store_save(OBJ_USER0 + s, blob, n) != 0) app_say("SAVE", "FAILED");
+        }
+    }
+    if (set_due) {
+        set_due = 0;
+        plat_store_save(OBJ_SETTINGS, tfm_ui_settings(U), sizeof(tfm_settings));
+    }
+}
+
+/* backup via USB (device/backup.c della piattaforma) */
+int app_backup_playing(void) { return mem_ok && tfm_ui_playing(U); }
+void app_backup_flush(void) { if (mem_ok && !bu_hold) save_now(); }
+void app_backup_hold(int on) { bu_hold = (uint8_t)(on != 0); }
+void app_backup_restored(void)                 /* ripristino fatto: tutto dalla flash, come all'accensione */
+{
+    if (!mem_ok) return;
+    save_pend = 0;
+    set_due = 0;
+    load_saved();
+    tfm_ui_set_blit(U, blit_band);             /* lo schermo e' stato usato dal ripristino: tutto di nuovo */
+}
 
 static void forward_events(void)               /* dall'interfaccia al motore (e le note anche al computer) */
 {
@@ -241,11 +276,8 @@ static void forward_events(void)               /* dall'interfaccia al motore (e 
             q_push(Q_SEQ, 0, 0);
         } else if (ev.type == TFM_EV_PLAY) {
             q_push(Q_PLAY, ev.a, 0);
-        } else if (ev.type == TFM_EV_SAVE) {    /* preset utente in flash (ciclo principale: qui si puo') */
-            uint32_t n = tfm_ui_user_blob(U, ev.a, blob, sizeof blob);
-            if (!n || plat_store_save(OBJ_USER0 + ev.a, blob, n) != 0) {
-                app_say("SAVE", "FAILED");
-            }
+        } else if (ev.type == TFM_EV_SAVE) {    /* preset utente in flash (durante un backup: dopo) */
+            if (ev.a < TFM_USER_SLOTS) save_pend |= 1u << ev.a;
         } else if (ev.type == TFM_EV_SETTINGS) {   /* MIDI/clock cambiati: si salvano fra 2 secondi */
             set_due = plat_ms() + 2000u;
             if (!set_due) set_due = 1;
@@ -285,9 +317,9 @@ static void input(void)
     tfm_ui_set_cpu(U, plat_cpu_pct() ? plat_cpu_pct() : 1u);
     if (plat_cpu_pct() > 90u)                  /* CPU al limite: si spegne in fretta una coda di nota, prima che gracchi */
         q_push(Q_SHED, 0, 0);
-    if (set_due && (int32_t)(plat_ms() - set_due) >= 0) {   /* impostazioni MIDI in flash, a bocce ferme */
-        set_due = 0;
-        plat_store_save(OBJ_SETTINGS, tfm_ui_settings(U), sizeof(tfm_settings));
+    if (!bu_hold) {   /* scritture in flash: i preset salvati subito, le impostazioni MIDI a bocce ferme */
+        if (save_pend) { uint32_t keep = set_due; set_due = 0; save_now(); set_due = keep; }
+        if (set_due && (int32_t)(plat_ms() - set_due) >= 0) save_now();
     }
     {   /* luci: dai bit dell'interfaccia (tasti 0..13, note 14..40) ai bit di plat.h */
         uint64_t l = tfm_ui_leds(U);

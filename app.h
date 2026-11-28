@@ -19,6 +19,18 @@ enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_USER0, OBJ_NOBJ = OBJ_USER0 + 16 };
     0xBC000u, 0xBE000u, 0xC0000u, 0xC2000u, 0xC4000u, 0xC6000u, 0xC8000u, 0xCA000u, \
     0xCC000u, 0xCE000u, 0xD0000u, 0xD2000u, 0xD4000u, 0xD6000u, 0xD8000u, 0xDA000u}
 
+/* backup e ripristino via USB (fm1.toml backup = true; pagina /backup/ del sito): impostazioni e preset utente */
+#define APP_BACKUP_OBJS {OBJ_SETTINGS, OBJ_USER0, OBJ_USER0 + 1, OBJ_USER0 + 2, OBJ_USER0 + 3, OBJ_USER0 + 4, \
+    OBJ_USER0 + 5, OBJ_USER0 + 6, OBJ_USER0 + 7, OBJ_USER0 + 8, OBJ_USER0 + 9, OBJ_USER0 + 10, OBJ_USER0 + 11, \
+    OBJ_USER0 + 12, OBJ_USER0 + 13, OBJ_USER0 + 14, OBJ_USER0 + 15}
+#define APP_BACKUP_MAGIC 0x54535754u     /* "TWST" */
+#define APP_BACKUP_VERSION 1
+#define APP_BACKUP_WHAT "REPLACES USER PRESETS"
+int app_backup_playing(void);
+void app_backup_flush(void);
+void app_backup_hold(int on);
+void app_backup_restored(void);
+
 /* il contratto: la piattaforma chiama queste */
 void app_init(void);
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12);

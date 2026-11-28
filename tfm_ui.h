@@ -71,6 +71,7 @@ int tfm_ui_playing(const tfm_ui *u);
 void tfm_ui_set_play_state(tfm_ui *u, unsigned state);   /* tfm_play_state() del motore */
 unsigned tfm_ui_user_blob(const tfm_ui *u, unsigned slot, uint8_t *buf, unsigned max);   /* byte da salvare, 0 = vuoto */
 int tfm_ui_user_load(tfm_ui *u, unsigned slot, const uint8_t *buf, unsigned len);       /* 0 = ok */
+void tfm_ui_user_clear(tfm_ui *u, unsigned slot);   /* slot vuoto (dopo un ripristino senza quel preset) */
 #define TFM_USER_BLOB_MAX 640u
 const char *tfm_ui_preset_name(unsigned index);
 /* logo retro: una banda di 16 righe (240 x 16 pixel) dalla riga y0, anche senza tfm_ui */

@@ -89,7 +89,7 @@ static const char *const L_GLMODE[2] = { "ALWS", "LEGT" };
 /* comandi che non sono parametri del preset */
 enum { V_STEP = 0x400, V_NOTE, V_GATE, V_CLEAR, V_SLOT, V_CH1, V_CH2, V_CH3, V_CH4,
        V_INCH, V_OUTCH, V_NOTEOUT, V_THRU, V_SYNC, V_CLKOUT, V_DTIME, V_THEME,
-       V_LFORATE, V_LFORUN = V_LFORATE + 3 };
+       V_LFORATE, V_LFORUN = V_LFORATE + 3, V_TRANSP = V_LFORUN + 3, V_RAND, V_DENS, V_RRANGE };
 static const char *const L_BEND[25] = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12",
                                         "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24" };
 static const char *const L_RANGE[6] = { "1", "2", "3", "4", "5", "6" };
@@ -154,13 +154,14 @@ static const pdesc P_ARP[2][4] = {
     { {T_LIST, TFM_P_ARP_ON, "ARP", L_OFFON, 2}, {T_LIST, TFM_P_ARP_MODE, "MODE", tfm_arp_names, TFM_ARP_MODES},
       {T_LIST, TFM_P_ARP_RANGE, "OCTAVE", L_RANGE, 6}, {T_LIST, TFM_P_ARP_RATE, "RATE", tfm_div_names, TFM_DIVS} },
     { {T_F, TFM_P_ARP_GATE, "GATE", 0, 0}, {T_LIST, TFM_P_ARP_LATCH, "LATCH", L_OFFON, 2}, {T_F, TFM_P_SWING, "SWING", 0, 0}, {T_BPM, TFM_P_BPM, "BPM", 0, 0} } };
-static const pdesc P_SEQ[3][4] = {
+static const pdesc P_SEQ[4][4] = {
     { {T_LIST, TFM_P_SEQ_NOTE, "NOTE", L_SEQNOTE, 2}, {T_LEN, TFM_P_SEQ_LEN, "STEPS", 0, 0},
       {T_LIST, TFM_P_SEQ_DIR, "DIR", L_SEQDIR, 4}, {T_LIST, TFM_P_SEQ_RATE, "RATE", tfm_div_names, TFM_DIVS} },
     { {T_BPM, TFM_P_BPM, "BPM", 0, 0}, {T_F, TFM_P_SEQ_GATE, "GATE", 0, 0}, {T_F, TFM_P_SWING, "SWING", 0, 0}, {T_NONE, 0, "", 0, 0} },
-    { {T_STEP, V_STEP, "STEP", 0, 0}, {T_STEP, V_NOTE, "NOTE", 0, 0}, {T_STEP, V_GATE, "GATE", 0, 0}, {T_STEP, V_CLEAR, "CLEAR", 0, 0} } };
+    { {T_STEP, V_STEP, "STEP", 0, 0}, {T_STEP, V_NOTE, "NOTE", 0, 0}, {T_STEP, V_GATE, "GATE", 0, 0}, {T_STEP, V_CLEAR, "CLEAR", 0, 0} },
+    { {T_STEP, V_TRANSP, "TRANSP", 0, 0}, {T_STEP, V_RAND, "RANDOM", 0, 0}, {T_STEP, V_DENS, "DENSITY", 0, 0}, {T_STEP, V_RRANGE, "RANGE", 0, 0} } };
 static const pdesc P_SAVE[4] = { {T_STEP, V_CH1, "CHR 1", 0, 0}, {T_STEP, V_CH2, "CHR 2", 0, 0}, {T_STEP, V_CH3, "CHR 3", 0, 0}, {T_STEP, V_CH4, "CHR 4", 0, 0} };
-static const uint8_t page_count[S_COUNT] = { 1, 2, 1, 3, GLO_PAGES, 1, 7, 12, 2, 3, 1 };
+static const uint8_t page_count[S_COUNT] = { 1, 2, 1, 3, GLO_PAGES, 1, 7, 12, 2, 4, 1 };
 
 static const uint8_t black_keys[11] = { 1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25 };
 
@@ -185,6 +186,11 @@ struct tfm_ui {
     int8_t touched;           /* ultimo knob mosso, -1 nessuno */
     uint8_t key_note[TFM_KEYS];
     uint8_t held_btn[TFM_BTN_COUNT];
+    uint8_t list_open;         /* HOME tenuto premuto: lista dei preset */
+    int8_t transp;             /* SEQ TOOLS: trasposizione totale applicata, in semitoni */
+    uint8_t dens, rrange, undo_ok, rolls;   /* RANDOM: densita' %, ottave, annulla */
+    uint32_t rng;
+    tfm_seq seq_undo;          /* la sequenza prima dei RANDOM */
     uint8_t dirty;
     uint32_t band_hash[TFM_SCREEN_H / 16];
     /* due buffer di banda da 240 x 16 pixel: mentre il DMA invia uno, si disegna l'altro */
@@ -266,6 +272,7 @@ int tfm_ui_user_load(tfm_ui *u, unsigned slot, const uint8_t *buf, unsigned len)
     u->dirty = 1;
     return 0;
 }
+void tfm_ui_user_clear(tfm_ui *u, unsigned slot) { if (slot < TFM_USER_SLOTS) { u->user[slot].used = 0; u->dirty = 1; } }
 const tfm_patch *tfm_ui_patch(const tfm_ui *u) { return &u->patch; }
 #ifndef TFM_UI_NO_FRAMEBUFFER
 const uint16_t *tfm_ui_framebuffer(const tfm_ui *u) { return u->fb; }
@@ -307,6 +314,7 @@ static void load_preset(tfm_ui *u, unsigned i)
     if (u->playing && u->patch.p[TFM_P_ARP_ON]) u->patch.p[TFM_P_ARP_ON] = 0;   /* il sequencer in corsa continua */
     u->preset = (uint8_t)i;
     u->saved_msg = 0;
+    u->transp = 0; u->undo_ok = 0; u->rolls = 0;
     push(u, TFM_EV_PATCH, (uint8_t)i, 0);
     u->dirty = 1;
 }
@@ -323,6 +331,7 @@ tfm_ui *tfm_ui_init(void *memory)
     for (unsigned i = 0; i < TFM_USER_SLOTS; i++) tfm_strcpy(u->user[i].name, "----");
     u->set.magic = TFM_SETTINGS_MAGIC;
     u->set.note_out = 1;
+    u->dens = 70; u->rrange = 1;
     u->set.theme = 2;   /* si parte col tema TWIST (display a LED) */
     load_preset(u, TFM_PRESET_COUNT > 1 ? 1 : 0);
     u->section = S_HOME;
@@ -417,6 +426,47 @@ static void write_step(tfm_ui *u, unsigned st, int note, int gate)
     push(u, TFM_EV_STEP, (uint8_t)st, 0);
     u->dirty = 1;
 }
+static uint32_t rnd(tfm_ui *u)
+{
+    uint32_t x = u->rng ? u->rng : 2654435769u;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    return u->rng = x;
+}
+/* sequenza casuale: note nella SCALE e ROOT del preset, accento sui tempi forti */
+static void seq_random(tfm_ui *u)
+{
+    unsigned sc = u->patch.p[TFM_P_SCALE] % TFM_SCALES, root = u->patch.p[TFM_P_ROOT] % 12u;
+    uint16_t m = tfm_scale_masks[sc ? sc : 2];   /* CHRO: a caso suona male, si usa la minore */
+    uint8_t pool[40];
+    unsigned np = 0, span = (unsigned)(u->rrange ? u->rrange : 1) * 12u;
+    int base = (u->patch.p[TFM_P_SEQ_NOTE] ? 60 : 48) + (int)root;
+    if (u->patch.p[TFM_P_SEQ_NOTE] && root > 6) base -= 12;   /* RELA: resta attorno al DO centrale */
+    for (unsigned i = 0; i <= span && np < sizeof pool; i++) if (m >> (i % 12) & 1) pool[np++] = (uint8_t)(base + (int)i);
+    if (!np) pool[np++] = (uint8_t)base;
+    unsigned oct = 0;
+    for (unsigned i = 0; i < np; i++) if (pool[i] == base + 12) oct = i;
+    rnd(u); u->rng ^= (uint32_t)u->play_step * 40503u + u->cursor + u->rolls * 977u;
+    unsigned dens = u->dens ? u->dens : 70, prev = 0;
+    for (unsigned i = 0; i < TFM_SEQ_STEPS; i++) {
+        uint32_t r = rnd(u);
+        unsigned p = (unsigned)(r % 100u);
+        unsigned d = i % 4 == 0 ? dens + (100 - dens) / 2 : dens;   /* i tempi forti suonano piu' spesso */
+        unsigned idx;
+        if (i == 0 || (r >> 8) % 6 == 0) idx = (i && (r >> 12) % 3 == 0) ? oct : 0;   /* tonica o ottava */
+        else {   /* passi vicini alla nota prima, ogni tanto un salto */
+            int step = (int)((r >> 12) % 5) - 2, jump = (r >> 16) % 6 == 0;
+            int j = jump ? (int)((r >> 18) % np) : (int)prev + step;
+            if (j < 0) j = -j;                         /* rimbalza sui bordi */
+            if (j >= (int)np) j = 2 * ((int)np - 1) - j;
+            idx = (unsigned)(j < 0 ? 0 : j >= (int)np ? (int)np - 1 : j);
+        }
+        u->seq.note[i] = pool[idx];
+        if (i == 0 || p < d) u->seq.gate[i] = (i && u->seq.gate[i - 1] && (r >> 24) % 8 == 0) ? TFM_GATE_TIE : TFM_GATE_TRIG;
+        else u->seq.gate[i] = TFM_GATE_REST;
+        prev = idx;
+    }
+    u->transp = 0;
+}
 static void turn_virtual(tfm_ui *u, unsigned id, int delta)
 {
     unsigned c = u->cursor;
@@ -438,6 +488,29 @@ static void turn_virtual(tfm_ui *u, unsigned id, int delta)
             push(u, TFM_EV_SEQ, 0, 0);
         }
         break;
+    case V_TRANSP: {   /* tutte le note insieme, un semitono per scatto */
+        int d = delta > 0 ? 1 : -1, nd = delta < 0 ? -delta : delta;
+        for (; nd > 0; nd--) {
+            int lo = 127, hi = 0;
+            for (unsigned i = 0; i < TFM_SEQ_STEPS; i++) if (u->seq.gate[i]) { if (u->seq.note[i] < lo) lo = u->seq.note[i]; if (u->seq.note[i] > hi) hi = u->seq.note[i]; }
+            if ((d > 0 && hi >= 127) || (d < 0 && lo <= 0) || u->transp + d > 48 || u->transp + d < -48) break;
+            for (unsigned i = 0; i < TFM_SEQ_STEPS; i++) { int n = (int)u->seq.note[i] + d; u->seq.note[i] = (uint8_t)(n < 0 ? 0 : n > 127 ? 127 : n); }
+            u->transp = (int8_t)(u->transp + d);
+        }
+        push(u, TFM_EV_SEQ, 0, 0);
+    } break;
+    case V_RAND:   /* in senso orario: nuova sequenza a caso; antiorario: torna a quella di prima */
+        if (delta < 0) {
+            if (u->undo_ok) { u->seq = u->seq_undo; u->undo_ok = 0; u->rolls = 0; u->transp = 0; push(u, TFM_EV_SEQ, 0, 0); }
+            break;
+        }
+        if (!u->undo_ok) { u->seq_undo = u->seq; u->undo_ok = 1; }
+        seq_random(u);
+        if (u->rolls < 99) u->rolls++;
+        push(u, TFM_EV_SEQ, 0, 0);
+        break;
+    case V_DENS: { int v = (int)u->dens + (delta > 0 ? 5 : -5); u->dens = (uint8_t)(v < 10 ? 10 : v > 100 ? 100 : v); } break;
+    case V_RRANGE: { int v = (int)u->rrange + (delta > 0 ? 1 : -1); u->rrange = (uint8_t)(v < 1 ? 1 : v > 3 ? 3 : v); } break;
     case V_INCH: { int c = (int)u->set.in_ch + (delta > 0 ? 1 : -1); u->set.in_ch = (uint8_t)(c < 0 ? 0 : c > 16 ? 16 : c); push(u, TFM_EV_SETTINGS, 0, 0); } break;
     case V_OUTCH: { int c = (int)u->set.out_ch + (delta > 0 ? 1 : -1); u->set.out_ch = (uint8_t)(c < 0 ? 0 : c > 15 ? 15 : c); push(u, TFM_EV_SETTINGS, 0, 0); } break;
     case V_NOTEOUT: u->set.note_out = delta > 0; push(u, TFM_EV_SETTINGS, 0, 0); break;
@@ -532,6 +605,13 @@ static void value_text(const tfm_ui *u, const pdesc *d, char *out)
         case V_GATE: tfm_strcpy(out, L_GATE[u->seq.gate[c] % 3]); break;
         case V_CLEAR: { static const char *const bar[9] = { ">>>", "1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8" };
                         tfm_strcpy(out, bar[u->clear_acc > 8 ? 8 : u->clear_acc]); } break;
+        case V_TRANSP: if (u->transp > 0) { out[0] = '+'; num_text(out + 1, (unsigned)u->transp); }
+                       else if (u->transp < 0) { out[0] = '-'; num_text(out + 1, (unsigned)-u->transp); }
+                       else tfm_strcpy(out, "0");
+                       break;
+        case V_RAND: if (u->rolls) { out[0] = '#'; num_text(out + 1, u->rolls); } else tfm_strcpy(out, ">>>"); break;
+        case V_DENS: num_text(out, u->dens); { unsigned l = (unsigned)tfm_strlen(out); out[l] = '%'; out[l + 1] = 0; } break;
+        case V_RRANGE: num_text(out, u->rrange); { unsigned l = (unsigned)tfm_strlen(out); tfm_strcpy(out + l, " OCT"); } break;
         case V_INCH: if (u->set.in_ch) num_text(out, u->set.in_ch); else tfm_strcpy(out, "OMNI"); break;
         case V_OUTCH: num_text(out, u->set.out_ch + 1u); break;
         case V_NOTEOUT: tfm_strcpy(out, u->set.note_out ? "ON" : "OFF"); break;
@@ -598,7 +678,7 @@ static void goto_section(tfm_ui *u, unsigned s, unsigned info)
 void tfm_ui_encoder(tfm_ui *u, unsigned enc, int delta)
 {
     if (!delta) return;
-    if (enc == TFM_ENC_PRESETS) {   /* preset di fabbrica, poi gli slot utente non vuoti */
+    if (enc == TFM_ENC_PRESETS || (enc == TFM_ENC_SELECT && u->list_open)) {   /* preset di fabbrica, poi gli slot utente non vuoti */
         int total = TFM_PRESET_COUNT + TFM_USER_SLOTS, p = (int)u->preset;
         do { p = (p + (delta > 0 ? 1 : total - 1)) % total; } while (!preset_used(u, (unsigned)p));
         load_preset(u, (unsigned)p);
@@ -643,6 +723,7 @@ void tfm_ui_button(tfm_ui *u, unsigned b, int down)
 {
     if (b >= TFM_BTN_COUNT) return;
     u->held_btn[b] = (uint8_t)(down != 0);
+    if (b == TFM_BTN_HOME) { u->list_open = (uint8_t)(down != 0); u->dirty = 1; }   /* tenuto: la lista dei preset */
     if (!down) return;
     if (b != TFM_BTN_SAVE) u->saved_msg = 0;
     switch (b) {
@@ -1727,7 +1808,7 @@ static void draw_steps(tfm_ui *u, int bx, int by, int bw, int bh, unsigned first
 }
 static void draw_seq(tfm_ui *u)
 {
-    static const char *const sub[3] = { "1 SEQUENCE", "2 TEMPO", "3 STEPS" };
+    static const char *const sub[4] = { "1 SEQUENCE", "2 TEMPO", "3 STEPS", "4 TOOLS" };
     unsigned pg = u->page[S_SEQ], len = seq_len_ui(u);
     header(u, "SEQ", sub[pg]);
     char s[16];
@@ -1749,14 +1830,18 @@ static void draw_seq(tfm_ui *u)
         text(u, 6, 176, u->rec ? "PLAY KEYS: WRITE + NEXT" : "KEYS = STEP NOTE", 1, DIM);
     } else {
         draw_steps(u, 6, 56, 228, 84, 0, len < 16 ? 16 : len, 0);
-        if (pg == 0) {
+        if (pg == 3) {
+            text(u, 6, 150, "TRANSP: ALL NOTES +-1 SEMI", 1, TEXT);
+            text(u, 6, 162, "RANDOM: CW = NEW  CCW = UNDO", 1, TEXT);
+            text(u, 6, 174, "SCALE/ROOT FROM GLOBAL", 1, DIM);
+        } else if (pg == 0) {
             text(u, 6, 150, u->patch.p[TFM_P_SEQ_NOTE] ? "RELA: KEYS TRANSPOSE" : "ABS: NOTES AS WRITTEN", 1, TEXT);
             text(u, 6, 166, "PLAY = START  REC = WRITE", 1, DIM);
         } else {
             tempo_text(u, 6, 150, TFM_P_SEQ_RATE);
         }
     }
-    page_dots(u, 3, pg);
+    page_dots(u, 4, pg);
     footer(u, P_SEQ[pg]);
 }
 static void draw_save(tfm_ui *u)
@@ -1818,6 +1903,49 @@ static void draw_scale(tfm_ui *u)
     text(u, 6, 166, sc ? "KEYS FOLLOW THE SCALE" : "CHROMATIC: NO CORRECTION", 1, DIM);
 }
 
+/* ---- lista dei preset (HOME tenuto premuto) ---- */
+static void preset_label(const tfm_ui *u, unsigned i, char *num, const char **name)
+{
+    if (i < TFM_PRESET_COUNT) { num_text(num, i + 1u); *name = tfm_presets[i].name; }
+    else { unsigned s = i - TFM_PRESET_COUNT + 1u; num[0] = 'U'; num[1] = (char)('0' + s / 10); num[2] = (char)('0' + s % 10); num[3] = 0; *name = u->user[i - TFM_PRESET_COUNT].name; }
+}
+static int preset_step(const tfm_ui *u, int p, int dir)
+{
+    int total = TFM_PRESET_COUNT + TFM_USER_SLOTS;
+    for (int k = 0; k < total; k++) {
+        p += dir;
+        if (p < 0 || p >= total) return -1;   /* la lista non gira: si ferma ai capi */
+        if (preset_used(u, (unsigned)p)) return p;
+    }
+    return -1;
+}
+static void draw_list(tfm_ui *u)
+{
+    char hdr[12] = "P";
+    num_text(hdr + 1, u->preset + 1u);
+    if (u->preset >= TFM_PRESET_COUNT) tfm_strcpy(hdr, "USER");
+    header(u, "PRESETS", hdr);
+    const int rows = 9, top = 38, rh = 17, mid = rows / 2;
+    int idx[9];
+    idx[mid] = u->preset;
+    for (int r = mid - 1; r >= 0; r--) idx[r] = idx[r + 1] < 0 ? -1 : preset_step(u, idx[r + 1], -1);
+    for (int r = mid + 1; r < rows; r++) idx[r] = idx[r - 1] < 0 ? -1 : preset_step(u, idx[r - 1], 1);
+    for (int r = 0; r < rows; r++) {
+        if (idx[r] < 0) continue;
+        int y = top + r * rh;
+        char num[6];
+        const char *name;
+        preset_label(u, (unsigned)idx[r], num, &name);
+        int cur = r == mid;
+        if (cur) { fill(u, 2, y - 4, 236, rh, PANEL); fill(u, 2, y - 4, 3, rh, AMBER); }
+        text(u, 44 - text_w(num, 1), y + 3, num, 1, cur ? AMBER : DIM);
+        text(u, 52, cur ? y - 3 : y, name, cur ? 2 : 1, cur ? AMBER : (r == mid - 1 || r == mid + 1 ? TEXT : DIM));
+    }
+    fill(u, 0, 196, 240, 1, PANEL);
+    text(u, 6, 204, "HOLD HOME + TURN PRESETS", 1, DIM);
+    text(u, 6, 220, "RELEASE HOME TO PLAY", 1, DIM);
+}
+
 static void draw_info(tfm_ui *u)
 {
     static const char *const names[TFM_BTN_COUNT] = { "", "", "", "", "", "", "", "", "", "SAVE", "ARP", "SEQ", "PLAY", "REC" };
@@ -1835,6 +1963,7 @@ static void draw_info(tfm_ui *u)
 static void scene(tfm_ui *u)
 {
     fill(u, 0, (int)u->band_top, 240, 16, BACK);
+    if (u->list_open) { draw_list(u); return; }
     switch (u->section) {
     case S_EDIT: draw_edit(u); break;
     case S_ENV: draw_env(u); break;
@@ -1880,71 +2009,65 @@ uint32_t tfm_ui_draw(tfm_ui *u)
 }
 
 /* ------------------------------------------------------------------ */
-/* Logo di avvio in stile anni '70 (l'epoca in cui nasce la sintesi FM): */
-/* fondo crema, quattro strisce marrone-ruggine-arancio-senape che      */
-/* ondeggiano come un'onda FM, scritta grossa con contorno e ombra.     */
-/* Disegnato a bande di 16 righe, senza tfm_ui.                         */
+/* Logo di avvio nello stile del tema TWIST: fondo nero, scritta su un   */
+/* display a matrice di punti LED (si vedono anche i punti spenti), con  */
+/* sfumatura rosso > arancio > giallo come un vecchio display a LED, e   */
+/* sotto quattro strisce nei colori delle manopole.                      */
+/* Disegnato a bande di 16 righe, senza tfm_ui.                          */
 /* ------------------------------------------------------------------ */
 static uint16_t rgb565(int r, int g, int b)
 {
     r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
     return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
 }
-#define LOGO_S 5
+#define LOGO_P 5          /* passo dei punti LED */
 #define LOGO_X0 18
-#define LOGO_Y0 52
-/* 0 fuori, 1 ombra, 2 contorno, 3 lettera */
-static int logo_text_at(int x, int y)
+#define LOGO_Y0 74
+static void logo_small_text(uint16_t *px, unsigned y0, int y, const char *s, uint16_t c, int scale)
 {
-    static const char word[] = "TWISTER";
-    int best = 0;
-    for (int dy = -3; dy <= 3; dy++)
-        for (int dx = -3; dx <= 3; dx++) {
-            int yy = y + dy - LOGO_Y0, xx = x + dx - LOGO_X0;
-            if (yy < 0 || yy >= 7 * LOGO_S || xx < 0) continue;
-            int ch = xx / (6 * LOGO_S), col = (xx % (6 * LOGO_S)) / LOGO_S, row = yy / LOGO_S;
-            if (ch >= 7 || col >= 5 || !(glyph(word[ch])[col] & (1u << row))) continue;
-            if (!dx && !dy) return 3;
-            if (dx >= -2 && dx <= 2 && dy >= -2 && dy <= 2) { if (best < 2) best = 2; }
-            else if (dx <= -1 && dy <= -1) { if (best < 1) best = 1; }   /* ombra in basso a destra */
-        }
-    return best;
-}
-static void logo_small_text(uint16_t *px, unsigned y0, int y, const char *s, uint16_t c)
-{
-    int w = (int)tfm_strlen(s) * 6, sx = (240 - w) / 2;
+    int w = (int)tfm_strlen(s) * 6 * scale - scale, sx = (240 - w) / 2;
     for (int i = 0; s[i]; i++) {
         const uint8_t *g = glyph(s[i]);
         for (int col = 0; col < 5; col++)
             for (int row = 0; row < 7; row++)
-                if (g[col] & (1u << row)) {
-                    int yy = y + row - (int)y0;
-                    if (yy >= 0 && yy < 16) px[yy * 240 + sx + i * 6 + col] = PXC(c);
-                }
+                if (g[col] & (1u << row))
+                    for (int dy = 0; dy < scale; dy++) {
+                        int yy = y + row * scale + dy - (int)y0;
+                        if (yy < 0 || yy >= 16) continue;
+                        for (int dx = 0; dx < scale; dx++) px[yy * 240 + sx + (i * 6 + col) * scale + dx] = PXC(c);
+                    }
     }
 }
 void tfm_logo_band(uint16_t *px, unsigned y0)
 {
-    static const uint8_t stripe[4][3] = { { 96, 52, 28 }, { 184, 76, 32 }, { 232, 136, 40 }, { 236, 190, 70 } };
+    static const char word[] = "TWISTER";
+    static const uint8_t grad[7][3] = {   /* dall'alto: giallo > arancio > rosso */
+        { 255, 220, 120 }, { 255, 190, 80 }, { 255, 160, 60 }, { 255, 125, 45 }, { 255, 95, 35 }, { 255, 65, 28 }, { 240, 40, 22 } };
+    static const uint8_t stripe[4][3] = { { 255, 45, 25 }, { 255, 110, 35 }, { 255, 165, 55 }, { 255, 215, 110 } };
     for (int r = 0; r < 16; r++) {
         int y = (int)y0 + r;
         for (int x = 0; x < 240; x++) {
-            uint16_t c = rgb565(246, 234, 206);   /* carta crema */
-            /* le strisce: il loro centro segue un'onda FM, sin(a + I sin(b)) */
-            float t = (float)x * (1.f / 240.f);
-            float wave = sin1(t * 2.f + 0.22f * sin1(t * 1.f + 0.1f));
-            int base = 160 + (int)(wave * 16.f);
-            int k = (y - base + 24) / 12;
-            if (y - base + 24 >= 0 && k >= 0 && k < 4 && ((y - base + 24) % 12) < 10)
-                c = rgb565(stripe[k][0], stripe[k][1], stripe[k][2]);
-            int tx = logo_text_at(x, y);
-            if (tx == 1) c = rgb565(232, 136, 40);
-            else if (tx == 2) c = rgb565(70, 36, 20);
-            else if (tx == 3) c = rgb565(250, 228, 170);
+            uint16_t c = rgb565(8, 8, 10);
+            /* cornice del display */
+            if (y >= LOGO_Y0 - 10 && y < LOGO_Y0 + 7 * LOGO_P + 9 && x >= 8 && x < 232) {
+                c = rgb565(22, 5, 4);
+                int dx = x - LOGO_X0, dy = y - LOGO_Y0;
+                if (dx >= 0 && dy >= 0 && dx < 41 * LOGO_P && dy < 7 * LOGO_P && dx % LOGO_P < 4 && dy % LOGO_P < 4) {
+                    int col = dx / LOGO_P, row = dy / LOGO_P, ch = col / 6, cc = col % 6;
+                    int on = ch < 7 && cc < 5 && (glyph(word[ch])[cc] >> row) & 1u;
+                    c = on ? rgb565(grad[row][0], grad[row][1], grad[row][2]) : rgb565(52, 12, 8);
+                    if (on && dx % LOGO_P == 0 && dy % LOGO_P == 0) c = rgb565(255, 245, 215);   /* riflesso sul LED */
+                }
+            }
+            /* quattro strisce sotto, che piegano come un'onda */
+            {
+                int base = 140 + (x < 40 ? 0 : x < 200 ? (x - 40) / 16 : 10);   /* leggera discesa, da cruscotto anni '80 */
+                int k = (y - base) / 6;
+                if (y >= base && k < 4 && (y - base) % 6 < 4) c = rgb565(stripe[k][0], stripe[k][1], stripe[k][2]);
+            }
             px[r * 240 + x] = PXC(c);
         }
     }
-    logo_small_text(px, y0, 30, "FREQUENCY MODULATION", rgb565(110, 60, 30));
-    logo_small_text(px, y0, 104, "SYNTHESIZER", rgb565(184, 76, 32));
-    logo_small_text(px, y0, 214, "8 VOICES  -  OPL3", rgb565(110, 60, 30));
+    logo_small_text(px, y0, 40, "FM SYNTHESIZER", rgb565(255, 90, 40), 1);
+    logo_small_text(px, y0, 186, "OPL3 - 8 VOICES - FM-1", rgb565(150, 150, 155), 1);
 }

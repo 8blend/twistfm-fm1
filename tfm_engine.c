@@ -281,7 +281,9 @@ struct tfm_engine {
     uint8_t ext_sync;
     unsigned clk_out;
     float ext_beats, ext_bpm, clk_ph;
-    uint32_t ext_samples;
+    uint32_t ext_samples, ext_ticks;
+    uint16_t ext_shown;            /* BPM esterno mostrato (con isteresi) */
+    uint8_t ext_run;
     int (*par_begin)(void), (*par_end)(void);   /* secondo core (tfm_set_parallel) */
     uint32_t ver;              /* cresce a ogni parametro cambiato */
     float og, og_target;       /* guadagno d'uscita (MASTER), prima del limitatore */
@@ -580,17 +582,30 @@ void tfm_set_out_gain(tfm_engine *e, float g) { e->og_target = g < 0.f ? 0.f : g
 void tfm_set_sync(tfm_engine *e, int ext) { e->ext_sync = ext ? 1 : 0; }
 void tfm_midi_clock(tfm_engine *e)
 {
-    if (e->ext_samples > 0 && e->ext_samples < TFM_SAMPLE_RATE) {   /* BPM misurato, levigato */
-        float bpm = 60.f * (float)TFM_SAMPLE_RATE / ((float)e->ext_samples * 24.f);
-        e->ext_bpm = e->ext_bpm > 0.f ? e->ext_bpm + (bpm - e->ext_bpm) * 0.1f : bpm;
+    /* BPM misurato su finestre di 24 tick (un quarto): i tick arrivano a blocchi audio,
+       quindi uno alla volta oscillano troppo. Il numero mostrato cambia solo oltre 0.6 BPM. */
+    if (!e->ext_run || e->ext_samples > 2u * TFM_SAMPLE_RATE) {   /* primo tick o clock ripartito: apre la finestra */
+        e->ext_run = 1; e->ext_ticks = 0; e->ext_samples = 0;
     }
-    e->ext_samples = 0;
+    else if (++e->ext_ticks >= 24) {
+        if (e->ext_samples > 0) {
+            float bpm = 60.f * (float)TFM_SAMPLE_RATE * (float)e->ext_ticks / ((float)e->ext_samples * 24.f);
+            if (bpm > 20.f && bpm < 400.f) {
+                float d = bpm - e->ext_bpm;
+                e->ext_bpm = e->ext_bpm > 0.f && d < 8.f && d > -8.f ? e->ext_bpm + d * 0.35f : bpm;
+                float s = e->ext_bpm - (float)e->ext_shown;
+                if (!e->ext_shown || s > 0.75f || s < -0.75f) e->ext_shown = (uint16_t)(e->ext_bpm + 0.5f);
+            }
+        }
+        e->ext_ticks = 0;
+        e->ext_samples = 0;
+    }
     e->ext_beats += 1.f / 24.f;
 }
 unsigned tfm_clock_out(tfm_engine *e) { unsigned n = e->clk_out; e->clk_out = 0; return n; }
 unsigned tfm_bpm_now(const tfm_engine *e)
 {
-    return e->ext_sync && e->ext_bpm > 0.f ? (unsigned)(e->ext_bpm + 0.5f) : 60u + e->patch.p[TFM_P_BPM];
+    return e->ext_sync && e->ext_shown ? (unsigned)e->ext_shown : 60u + e->patch.p[TFM_P_BPM];
 }
 const char *tfm_filter_mode_name(unsigned m) { return m < TFM_FLT_MODES ? flt_names[m] : "?"; }
 const char *tfm_wave_name(unsigned w) { return wave_names[w & 7]; }
@@ -1382,9 +1397,9 @@ void tfm_render(tfm_engine *e, int32_t *output, unsigned frames)
             }
         }
     }
-    if (e->ext_sync && e->ext_bpm > 60.f) {   /* l'eco a tempo segue il clock esterno */
-        float b = e->ext_bpm - 60.f;
-        eff[TFM_P_BPM] = (uint8_t)(b > 127.f ? 127.f : b);
+    if (e->ext_sync && e->ext_shown > 60u) {   /* l'eco a tempo segue il clock esterno (valore stabile) */
+        unsigned b = e->ext_shown - 60u;
+        eff[TFM_P_BPM] = (uint8_t)(b > 127u ? 127u : b);
     }
     p = eff;   /* gli effetti con le modulazioni dell'ultimo sotto-blocco */
     /* effetti, blocco della componente continua (~10 Hz) e limitatore morbido in Q23 */
