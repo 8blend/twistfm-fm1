@@ -218,7 +218,7 @@ static uint32_t prev_keys, prev_btn;
 static uint8_t blob[TFM_USER_BLOB_MAX];        /* un preset utente come sta in flash */
 static uint32_t set_due;                       /* quando salvare le impostazioni (0 = niente da salvare) */
 static uint32_t save_pend;                     /* preset utente da scrivere, un bit per slot */
-static uint8_t bu_hold;                        /* un backup sta uscendo: niente scritture in flash */
+static uint8_t tw_bkhold;                        /* un backup sta uscendo: niente scritture in flash */
 
 static void save_now(void)
 {
@@ -239,8 +239,8 @@ static void save_now(void)
 
 /* backup via USB (device/backup.c della piattaforma) */
 int app_backup_playing(void) { return mem_ok && tfm_ui_playing(U); }
-void app_backup_flush(void) { if (mem_ok && !bu_hold) save_now(); }
-void app_backup_hold(int on) { bu_hold = (uint8_t)(on != 0); }
+void app_backup_flush(void) { if (mem_ok && !tw_bkhold) save_now(); }
+void app_backup_hold(int on) { tw_bkhold = (uint8_t)(on != 0); }
 void app_backup_restored(void)                 /* ripristino fatto: tutto dalla flash, come all'accensione */
 {
     if (!mem_ok) return;
@@ -317,7 +317,7 @@ static void input(void)
     tfm_ui_set_cpu(U, plat_cpu_pct() ? plat_cpu_pct() : 1u);
     if (plat_cpu_pct() > 90u)                  /* CPU al limite: si spegne in fretta una coda di nota, prima che gracchi */
         q_push(Q_SHED, 0, 0);
-    if (!bu_hold) {   /* scritture in flash: i preset salvati subito, le impostazioni MIDI a bocce ferme */
+    if (!tw_bkhold) {   /* scritture in flash: i preset salvati subito, le impostazioni MIDI a bocce ferme */
         if (save_pend) { uint32_t keep = set_due; set_due = 0; save_now(); set_due = keep; }
         if (set_due && (int32_t)(plat_ms() - set_due) >= 0) save_now();
     }
