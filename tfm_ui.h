@@ -66,6 +66,7 @@ const tfm_seq *tfm_ui_seq(const tfm_ui *u);
 const tfm_settings *tfm_ui_settings(const tfm_ui *u);
 void tfm_ui_settings_load(tfm_ui *u, const tfm_settings *s);
 void tfm_ui_set_bpm(tfm_ui *u, unsigned bpm);
+void tfm_ui_set_battery(tfm_ui *u, int level);   /* plat_battery(): 0..3 tacche, 4 USB, -1 non letta */
 void tfm_ui_set_cpu(tfm_ui *u, unsigned pct);   /* carico audio in % (plat_cpu_pct) */   /* tfm_bpm_now() del motore */
 int tfm_ui_playing(const tfm_ui *u);
 void tfm_ui_set_play_state(tfm_ui *u, unsigned state);   /* tfm_play_state() del motore */

@@ -1,3 +1,11 @@
+
+
+
+
+
+
+
+
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Firmware TWISTER ("stile TwistFM") per M-VAVE FM-1, sulla piattaforma fm1-base (MPL-2.0).
  * Questo header e' la meta' dell'app del contratto con la piattaforma (device/unity.c). */

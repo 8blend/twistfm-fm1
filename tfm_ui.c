@@ -187,6 +187,7 @@ struct tfm_ui {
     uint8_t key_note[TFM_KEYS];
     uint8_t held_btn[TFM_BTN_COUNT];
     uint8_t list_open;         /* HOME tenuto premuto: lista dei preset */
+    int8_t batt;               /* batteria: 0..3 tacche, 4 alimentata da USB, -1 non letta */
     int8_t transp;             /* SEQ TOOLS: trasposizione totale applicata, in semitoni */
     uint8_t dens, rrange, undo_ok, rolls;   /* RANDOM: densita' %, ottave, annulla */
     uint32_t rng;
@@ -214,6 +215,11 @@ void tfm_ui_set_cpu(tfm_ui *u, unsigned pct)
     if (pct > 199) pct = 199;
     int d = (int)pct - (int)u->cpu;
     if (d > 2 || d < -2) { u->cpu = (uint8_t)pct; if (u->section == S_HOME) u->dirty = 1; }
+}
+void tfm_ui_set_battery(tfm_ui *u, int level)
+{
+    if (level < -1 || level > 4) level = -1;
+    if (level != u->batt) { u->batt = (int8_t)level; if (u->section == S_HOME) u->dirty = 1; }
 }
 void tfm_ui_set_bpm(tfm_ui *u, unsigned bpm)
 {
@@ -332,6 +338,7 @@ tfm_ui *tfm_ui_init(void *memory)
     u->set.magic = TFM_SETTINGS_MAGIC;
     u->set.note_out = 1;
     u->dens = 70; u->rrange = 1;
+    u->batt = -1;
     u->set.theme = 2;   /* si parte col tema TWIST (display a LED) */
     load_preset(u, TFM_PRESET_COUNT > 1 ? 1 : 0);
     u->section = S_HOME;
@@ -1066,6 +1073,20 @@ static int draw_algo(tfm_ui *u, int y)
     return y + (lanes > 2 ? lanes : 2) * AL_H;
 }
 
+/* icona della batteria (x,y = angolo in alto a sinistra, 22 x 11 px): 3 tacche, o USB */
+static void draw_battery(tfm_ui *u, int x, int y)
+{
+    if (u->batt < 0) return;
+    int usb = u->batt == 4, lv = usb ? 3 : u->batt;
+    uint16_t c = usb ? ACCENT : lv <= 0 ? RED : lv == 1 ? RED : lv == 2 ? AMBER : GREEN;
+    uint16_t o = usb ? ACCENT : TEXT;
+    fill(u, x, y, 20, 1, o); fill(u, x, y + 10, 20, 1, o);          /* il contorno */
+    fill(u, x, y, 1, 11, o); fill(u, x + 19, y, 1, 11, o);
+    fill(u, x + 20, y + 3, 2, 5, o);                                  /* il polo */
+    for (int k = 0; k < lv; k++) fill(u, x + 2 + 6 * k, y + 2, 5, 7, c);
+    if (lv == 0) fill(u, x + 2, y + 2, 2, 7, RED);                   /* scarica: un filo rosso */
+    if (usb) text(u, x - text_w("USB", 1) - 4, y + 1, "USB", 1, ACCENT);
+}
 static void draw_home(tfm_ui *u)
 {
     char num[12] = "P";
@@ -1080,6 +1101,8 @@ static void draw_home(tfm_ui *u)
         num[0] = 'U'; num[1] = (char)('0' + s / 10); num[2] = (char)('0' + s % 10); num[3] = 0;
     }
     header(u, "HOME", u->saved_msg ? "SAVED!" : num);
+    if (th->led) draw_battery(u, 214, 5);          /* TWST: in alto a destra, sopra il numero del preset */
+    else draw_battery(u, 234 - text_w(u->saved_msg ? "SAVED!" : num, 1) - 30, 10);   /* a sinistra del numero */
     text(u, 6, 40, preset_name(u), 3, TEXT);
     {   /* arp e sequencer, se attivi */
         int sx = 234;

@@ -315,6 +315,7 @@ static void input(void)
     tfm_ui_set_play_state(U, tfm_play_state(E));   /* passo del sequencer per lo schermo */
     tfm_ui_set_bpm(U, tfm_bpm_now(E));
     tfm_ui_set_cpu(U, plat_cpu_pct() ? plat_cpu_pct() : 1u);
+    tfm_ui_set_battery(U, plat_battery());     /* tacche della batteria (4 = USB) */
     if (plat_cpu_pct() > 90u)                  /* CPU al limite: si spegne in fretta una coda di nota, prima che gracchi */
         q_push(Q_SHED, 0, 0);
     if (!tw_bkhold) {   /* scritture in flash: i preset salvati subito, le impostazioni MIDI a bocce ferme */
