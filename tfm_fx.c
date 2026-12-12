@@ -243,7 +243,8 @@ static void reverb_run(tfm_fx *fx, const uint8_t *p, float *io, unsigned n)
     uint32_t d20 = (uint32_t)(3720 * sz), d21 = (uint32_t)(3163 * sz);
 #define T(x) ((uint32_t)((x) * sz) + 1u)
     for (unsigned i = 0; i < n; i++) {
-        float x = (io[i * 2] + io[i * 2 + 1]) * 0.5f;
+        /* 12 dB di margine: le linee sono a 16 bit, con accordi forti la vasca saturava (gracchiava) */
+        float x = (io[i * 2] + io[i * 2 + 1]) * (0.5f * 0.25f);
         wr(&fx->pre, x);
         x = rd(&fx->pre, pd);
         x = allpass(&fx->in_ap[0], x, i0, 0.75f);
@@ -287,9 +288,9 @@ static void reverb_run(tfm_fx *fx, const uint8_t *p, float *io, unsigned n)
                  - rd(&fx->dl1[0], T(1990)) - rd(&fx->ap2[0], T(187)) - rd(&fx->dl2[0], T(1066));
         float yr = rd(&fx->dl1[0], T(353)) + rd(&fx->dl1[0], T(3627)) - rd(&fx->ap2[0], T(1228)) + rd(&fx->dl2[0], T(2673))
                  - rd(&fx->dl1[1], T(2111)) - rd(&fx->ap2[1], T(335)) - rd(&fx->dl2[1], T(121));
-        if (shim > 0.f) wr(&fx->shim, tfm_tanhf((yl + yr) * 0.3f));
-        io[i * 2] += yl * 0.6f * mix;
-        io[i * 2 + 1] += yr * 0.6f * mix;
+        if (shim > 0.f) wr(&fx->shim, tfm_tanhf((yl + yr) * 1.2f) * 0.25f);
+        io[i * 2] += yl * (0.6f * 4.f) * mix;
+        io[i * 2 + 1] += yr * (0.6f * 4.f) * mix;
     }
 #undef T
 }
