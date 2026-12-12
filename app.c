@@ -50,6 +50,7 @@ static void midi_in(void)                      /* nell'interrupt audio: il MIDI 
         if (st >= 0xF8u) {                      /* real-time: clock e trasporto (solo con sync esterno) */
             if (!set->sync) continue;
             if (st == 0xF8u) tfm_midi_clock(E);
+            else if (!set->ext_start) continue;      /* EXT START OFF: Play/Stop del computer non toccano il SEQ */
             else if (st == 0xFAu) { tfm_transport(E, 0); tfm_transport(E, 1); }
             else if (st == 0xFBu) tfm_transport(E, 1);
             else if (st == 0xFCu) tfm_transport(E, 0);
@@ -137,7 +138,8 @@ static void load_saved(void)                   /* preset utente (U01..U16) e imp
     }
     {
         tfm_settings st;
-        if (plat_store_load(OBJ_SETTINGS, &st, sizeof st) == (int)sizeof st) tfm_ui_settings_load(U, &st);
+        { uint8_t *z = (uint8_t *)&st; uint32_t k; for (k = 0; k < sizeof st; k++) z[k] = 0; }   /* impostazioni salvate da versioni precedenti: piu' corte, il resto a 0 */
+        if (plat_store_load(OBJ_SETTINGS, &st, sizeof st) >= 8) tfm_ui_settings_load(U, &st);
     }
 }
 

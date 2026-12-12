@@ -1132,6 +1132,7 @@ static float adsr_step(tfm_adsr *a, uint8_t A, uint8_t D, uint8_t S, uint8_t R, 
         a->level += (s - a->level) * adsr_coef(D, n);
         break;
     case 3:
+        if (R >= 127) break;   /* release al massimo: il livello resta fermo (serve allo "swell" dei pad) */
         a->level += (0.f - a->level) * adsr_coef(R, n);
         if (a->level < 0.0001f) { a->level = 0.f; a->stage = 0; }
         break;

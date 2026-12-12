@@ -88,7 +88,7 @@ static const char *const L_VMODE[3] = { "BIPO", "UP", "DOWN" };
 static const char *const L_GLMODE[2] = { "ALWS", "LEGT" };
 /* comandi che non sono parametri del preset */
 enum { V_STEP = 0x400, V_NOTE, V_GATE, V_CLEAR, V_SLOT, V_CH1, V_CH2, V_CH3, V_CH4,
-       V_INCH, V_OUTCH, V_NOTEOUT, V_THRU, V_SYNC, V_CLKOUT, V_DTIME, V_THEME,
+       V_INCH, V_OUTCH, V_NOTEOUT, V_THRU, V_SYNC, V_CLKOUT, V_EXTST, V_DTIME, V_THEME,
        V_LFORATE, V_LFORUN = V_LFORATE + 3, V_TRANSP = V_LFORUN + 3, V_RAND, V_DENS, V_RRANGE };
 static const char *const L_BEND[25] = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12",
                                         "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24" };
@@ -122,7 +122,7 @@ static const pdesc P_GLO[11][4] = {
     { {T_LIST, TFM_P_SCALE, "SCALE", tfm_scale_names, TFM_SCALES}, {T_LIST, TFM_P_ROOT, "ROOT", L_ROOT, 12},
       {T_LIST, TFM_P_CHORD, "CHORD", tfm_chord_names, TFM_CHORDS}, {T_NONE, 0, "", 0, 0} },
     { {T_STEP, V_INCH, "IN CH", 0, 0}, {T_STEP, V_OUTCH, "OUT CH", 0, 0}, {T_STEP, V_NOTEOUT, "NOTE OUT", 0, 0}, {T_STEP, V_THRU, "THRU", 0, 0} },
-    { {T_STEP, V_SYNC, "CLOCK", 0, 0}, {T_STEP, V_CLKOUT, "CLK OUT", 0, 0}, {T_BPM, TFM_P_BPM, "BPM", 0, 0}, {T_NONE, 0, "", 0, 0} },
+    { {T_STEP, V_SYNC, "CLOCK", 0, 0}, {T_STEP, V_CLKOUT, "CLK OUT", 0, 0}, {T_BPM, TFM_P_BPM, "BPM", 0, 0}, {T_STEP, V_EXTST, "EXT START", 0, 0} },
     { {T_STEP, V_THEME, "THEME", 0, 0}, {T_NONE, 0, "", 0, 0}, {T_NONE, 0, "", 0, 0}, {T_NONE, 0, "", 0, 0} } };
 #define GLO_PAGES 11
 enum { GP_PORTA = 5, GP_RISE, GP_SCALE, GP_MIDI, GP_SYNC, GP_DISPLAY };
@@ -231,7 +231,7 @@ void tfm_ui_settings_load(tfm_ui *u, const tfm_settings *s)
     u->set = *s;
     if (u->set.in_ch > 16) u->set.in_ch = 0;
     if (u->set.out_ch > 15) u->set.out_ch = 0;
-    u->set.note_out &= 1; u->set.thru &= 1; u->set.sync &= 1; u->set.clk_out &= 1; if (u->set.theme > 2) u->set.theme = 0;
+    u->set.note_out &= 1; u->set.thru &= 1; u->set.sync &= 1; u->set.clk_out &= 1; u->set.ext_start &= 1; if (u->set.theme > 2) u->set.theme = 0;
     tfm_memset(u->band_hash, 0xff, sizeof u->band_hash);
     u->dirty = 1;
 }
@@ -524,6 +524,7 @@ static void turn_virtual(tfm_ui *u, unsigned id, int delta)
     case V_THRU: u->set.thru = delta > 0; push(u, TFM_EV_SETTINGS, 0, 0); break;
     case V_SYNC: u->set.sync = delta > 0; push(u, TFM_EV_SETTINGS, 0, 0); break;
     case V_CLKOUT: u->set.clk_out = delta > 0; push(u, TFM_EV_SETTINGS, 0, 0); break;
+    case V_EXTST: u->set.ext_start = delta > 0; push(u, TFM_EV_SETTINGS, 0, 0); break;
     case V_THEME: {
         int t = (int)u->set.theme + (delta > 0 ? 1 : -1);
         t = t < 0 ? 0 : t > 2 ? 2 : t;
@@ -625,6 +626,7 @@ static void value_text(const tfm_ui *u, const pdesc *d, char *out)
         case V_THRU: tfm_strcpy(out, u->set.thru ? "ON" : "OFF"); break;
         case V_SYNC: tfm_strcpy(out, u->set.sync ? "EXT" : "INT"); break;
         case V_CLKOUT: tfm_strcpy(out, u->set.clk_out ? "ON" : "OFF"); break;
+        case V_EXTST: tfm_strcpy(out, u->set.ext_start ? "SEQ" : "OFF"); break;
         case V_LFORATE: case V_LFORATE + 1: case V_LFORATE + 2: {
             unsigned k = (unsigned)id - V_LFORATE;
             if (u->patch.p[TFM_P_LFO1_SYNC + k]) tfm_strcpy(out, tfm_lfo_div_names[u->patch.p[TFM_P_LFO1_DIV + k] % TFM_LFO_DIVS]);
@@ -1537,7 +1539,7 @@ static void draw_midi(tfm_ui *u, unsigned pg)
         if (s->sync) {
             text(u, 6, 60, "ARP, SEQ AND SYNCED ECHO", 1, TEXT);
             text(u, 6, 72, "FOLLOW MIDI CLOCK (USB/TRS)", 1, TEXT);
-            text(u, 6, 84, "START/STOP CONTROL THE SEQ", 1, TEXT);
+            text(u, 6, 84, s->ext_start ? "DAW PLAY/STOP RUN THE SEQ" : "SEQ: ONLY WITH THE PLAY KEY", 1, s->ext_start ? GREEN : TEXT);
         } else {
             text(u, 6, 60, "TEMPO FROM THE BPM KNOB", 1, TEXT);
             text(u, 6, 72, "(SAVED WITH THE PRESET)", 1, DIM);
