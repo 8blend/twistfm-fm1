@@ -25,6 +25,8 @@ enum { Q_NOTE_ON = 1, Q_NOTE_OFF, Q_PARAM, Q_ALL_OFF, Q_STEP, Q_SEQ, Q_PLAY, Q_S
 static volatile uint32_t q_buf[QN];
 static volatile uint32_t q_head, q_tail;       /* head: scrive la UI; tail: legge l'audio */
 static volatile uint8_t panic_req;
+static volatile int16_t pc_req = -1;          /* Program Change arrivato (lo carica il ciclo principale) */
+static uint8_t pc_bank;                         /* Bank Select (CC 0 o CC 32): 0 = P1-P128, 1 = P129-... */
 
 static void q_push(uint32_t type, uint32_t a, uint32_t b)
 {
@@ -64,7 +66,11 @@ static void midi_in(void)                      /* nell'interrupt audio: il MIDI 
             else tfm_note_off(E, (uint8_t)d1);  /* velocity 0 = note off */
             break;
         case 0x80u: tfm_note_off(E, (uint8_t)d1); break;
-        case 0xB0u: if (d1 == 120u || d1 == 123u) tfm_all_notes_off(E); break;
+        case 0xB0u:
+            if (d1 == 120u || d1 == 123u) tfm_all_notes_off(E);
+            else if (d1 == 0u || d1 == 32u) pc_bank = (uint8_t)d2;   /* Bank Select, MSB o LSB */
+            break;
+        case 0xC0u: pc_req = (int16_t)(pc_bank * 128u + d1); break;   /* Program Change */
         case 0xE0u: tfm_pitch_bend(E, (int)(((int)(d2 << 7 | d1) - 8192) * 8)); break;   /* tutta la corsa = +-65536 */
         default: break;
         }
@@ -292,6 +298,11 @@ static void input(void)
     uint32_t keys, btn = plat_buttons(), k;
     if (!mem_ok)
         return;
+    if (pc_req >= 0) {                          /* Program Change dal MIDI: cambia preset */
+        int16_t n = pc_req;
+        pc_req = -1;
+        tfm_ui_program(U, (unsigned)n);
+    }
     touch_poll();
     keys = touch_keys();
     for (k = 0; k < NKEYS; k++) {

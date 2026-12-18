@@ -325,6 +325,15 @@ static void load_preset(tfm_ui *u, unsigned i)
     u->dirty = 1;
 }
 
+/* Program Change dal MIDI: n = 0.. (banco*128 + programma). Prima i preset di fabbrica, poi gli slot utente.
+   Un numero oltre la fine, o uno slot utente vuoto, non cambia niente. */
+int tfm_ui_program(tfm_ui *u, unsigned n)
+{
+    if (n >= TFM_PRESET_COUNT + TFM_USER_SLOTS || !preset_used(u, n)) return -1;
+    load_preset(u, n);
+    return 0;
+}
+
 tfm_ui *tfm_ui_init(void *memory)
 {
     tfm_ui *u = (tfm_ui *)memory;
